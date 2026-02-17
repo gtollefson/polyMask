@@ -1,4 +1,4 @@
-# polyMaskR
+# polyMask
 
 Filter VCF variants that fall within A or T homopolymer regions (length ≥ 6 bp). Designed for the Kelch13 haplotype pipeline to remove variants in homopolymer tracts where ONT read errors are common.
 
@@ -11,13 +11,18 @@ Filter VCF variants that fall within A or T homopolymer regions (length ≥ 6 bp
 ## Requirements
 
 - Python 3
+- pysam (for BGZF output; optional—falls back to gzip if missing)
+
+## Chromosome names
+
+polyMask normalizes VCF chromosome names for BED lookup. VCFs with `Pf3D7_13_v3` are matched against BED regions under `chr13`, so both chr-named and Pf3D7-named VCFs work with the reference genome BED.
 
 ## Usage
 
 ### 1. Filter a VCF (main workflow)
 
 ```bash
-# From polyMaskR directory, using bundled homopolymer BED
+# From polyMask directory, using bundled homopolymer BED
 ./polyMask /path/to/sample_k13_phased_chrs_renamed_variants_only.vcf.gz
 
 # Output: /path/to/sample_k13_phased_chrs_renamed_variants_only_polymasked.vcf.gz
@@ -53,10 +58,10 @@ The haplotyping step produces:
 To apply polyMask after haplotyping:
 
 ```bash
-cd polyMaskR
+cd polyMask
 for vcf in ../results_*/haplotyping/*/*_k13_phased_chrs_renamed_variants_only.vcf.gz; do
   ./polyMask "$vcf"
 done
 ```
 
-Or add a Snakemake rule that uses polyMask on the variants_only VCF as a post-processing step.
+Integrated in REPO_CLEAN workflow via the `polymask_variants` rule (outputs CSI-indexed bgzip VCF).

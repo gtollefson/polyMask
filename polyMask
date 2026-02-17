@@ -2,10 +2,19 @@
 """
 polyMask - Filter VCF variants overlapping A/T homopolymer regions.
 Usage: polyMask <input.vcf> [homopolymer.bed] [output.vcf.gz]
+
+Output uses pysam BGZF for seekable gzip (compatible with pysam/cyvcf2).
 """
 import sys
+import re
 import gzip
 from pathlib import Path
+
+try:
+    import pysam
+    HAS_PYSAM = True
+except ImportError:
+    HAS_PYSAM = False
 
 
 def main():
@@ -32,6 +41,7 @@ def main():
         sys.exit(1)
 
     # Load BED: chrom -> [(start, end), ...]
+    # BED uses chr1, chr13, chrM, chrP (from reference genome)
     intervals = {}
     with open(bed_path) as f:
         for line in f:
@@ -41,9 +51,26 @@ def main():
             chrom, start, end = parts[0], int(parts[1]), int(parts[2])
             intervals.setdefault(chrom, []).append((start, end))
 
+    def chrom_for_lookup(chr_):
+        """Normalize VCF chrom to BED chrom. VCF may have Pf3D7_13_v3, BED has chr13."""
+        c = str(chr_).strip()
+        if c.startswith("chr"):
+            return c
+        m = re.match(r"^Pf3D7_(\d+)_v3$", c, re.I)
+        if m:
+            return "chr" + str(int(m.group(1)))
+        if re.match(r"^Pf3D7_M_v3$", c, re.I):
+            return "chrM"
+        if re.match(r"^Pf3D7_API_v3$", c, re.I):
+            return "chrAPI"
+        if re.match(r"^Pf3D7_P_v3$", c, re.I):
+            return "chrP"
+        return c
+
     def in_homopolymer(chr_, pos):
         pos0 = pos - 1
-        for s, e in intervals.get(chr_, []):
+        bed_chr = chrom_for_lookup(chr_)
+        for s, e in intervals.get(bed_chr, []):
             if s <= pos0 < e:
                 return True
         return False
@@ -52,20 +79,38 @@ def main():
     mode_in = "rt" if vcf_path.endswith(".gz") else "r"
 
     n_kept, n_removed = 0, 0
-    with open_in(vcf_path, mode_in) as fin, gzip.open(out_path, "wt") as fout:
-        for line in fin:
-            if line.startswith("#"):
-                fout.write(line)
-                continue
-            parts = line.split("\t", 3)
-            if len(parts) < 2:
-                continue
-            chrom, pos = parts[0], int(parts[1])
-            if in_homopolymer(chrom, pos):
-                n_removed += 1
-            else:
-                fout.write(line)
-                n_kept += 1
+    if out_path.endswith(".vcf"):
+        fout = open(out_path, "w")
+        def write_line(s):
+            fout.write(s)
+    elif out_path.endswith(".gz") and HAS_PYSAM:
+        fout = pysam.BGZFile(out_path, "wb")
+        def write_line(s):
+            fout.write(s.encode())
+    else:
+        if not HAS_PYSAM:
+            print("Warning: pysam not found, using gzip (output may not be seekable for pysam/cyvcf2)", file=sys.stderr)
+        fout = gzip.open(out_path, "wt")
+        def write_line(s):
+            fout.write(s)
+
+    try:
+        with open_in(vcf_path, mode_in) as fin:
+            for line in fin:
+                if line.startswith("#"):
+                    write_line(line)
+                    continue
+                parts = line.split("\t", 3)
+                if len(parts) < 2:
+                    continue
+                chrom, pos = parts[0], int(parts[1])
+                if in_homopolymer(chrom, pos):
+                    n_removed += 1
+                else:
+                    write_line(line)
+                    n_kept += 1
+    finally:
+        fout.close()
 
     print(f"polyMask: kept {n_kept} variants, removed {n_removed} in homopolymers -> {out_path}", file=sys.stderr)
 
